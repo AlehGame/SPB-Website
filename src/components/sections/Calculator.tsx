@@ -46,12 +46,13 @@ export function Calculator() {
         <div className="flex flex-col justify-between gap-gap-lg lg:flex-row lg:items-end">
           <h2 className="max-w-[7.3em] text-hero leading-none font-extrabold text-black">Примерьте на своей стене</h2>
           <p className="max-w-101.25 text-base text-body">
-            Задайте размеры, загрузите свое изображение и фото стены. Цена и время печати считаются сразу.
+            Загрузите фото стены и изображение для печати, затем перетащите изображение на нужное место.
+            Задайте размеры для расчёта цены и времени печати.
           </p>
         </div>
 
         <div className="grid grid-cols-1 gap-gap lg:grid-cols-[minmax(0,1fr)_calc(var(--spacing)*96)]">
-          <WallPreview width={width} height={height} wallUrl={wall.url} printUrl={print.url} />
+          <WallPreview width={width} height={height} wall={wall.image} print={print.image} />
 
           {/* Калькулятор */}
           <div className="flex flex-col gap-6 rounded-card bg-white px-4 py-6 md:p-6">
@@ -82,7 +83,7 @@ export function Calculator() {
                     <input
                       ref={image.inputRef}
                       type="file"
-                      accept={ACCEPT_ATTRIBUTE}
+                      accept={`${ACCEPT_ATTRIBUTE},.png,.webp,.jpeg,.jpg`}
                       className="sr-only"
                       tabIndex={-1}
                       aria-label={label}
@@ -92,7 +93,7 @@ export function Calculator() {
                       variant="outline"
                       className="px-3"
                       leftIcon={<UploadIcon />}
-                      aria-pressed={image.url !== null}
+                      aria-pressed={image.image !== null}
                       onClick={image.open}
                     >
                       {label}
@@ -101,7 +102,7 @@ export function Calculator() {
                 ))}
               </div>
               <p className="text-center text-xs font-medium text-body">
-                Формат фото: <b className="font-bold text-black">png, jpeg, webp</b>
+                PNG, WebP, JPEG, JPG. Прозрачность PNG и WebP сохраняется.
               </p>
             </div>
             <div className="flex flex-col gap-1 rounded-card bg-black px-4 pt-3 pb-4.25 text-white" aria-live="polite">

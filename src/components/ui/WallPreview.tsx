@@ -1,5 +1,7 @@
 ﻿import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 
+import type { UploadedImage } from '../../hooks/useUploadedImage'
+
 // Шаг сдвига изображения стрелками, доля свободного места
 const KEY_STEP = 0.05
 
@@ -7,15 +9,13 @@ const KEY_STEP = 0.05
 // изображение занимает ту же долю области, что выбранный размер — от стены. Больше стены — на всю область.
 const REFERENCE_WALL = { width: 10, height: 3 }
 
-const printScale = (value: number, reference: number) => Math.min(1, value / reference)
-
 const clamp = (value: number) => Math.min(1, Math.max(0, value))
 
 interface WallPreviewProps {
   width: number
   height: number
-  wallUrl: string | null
-  printUrl: string | null
+  wall: UploadedImage | null
+  print: UploadedImage | null
 }
 
 interface Drag {
@@ -24,24 +24,24 @@ interface Drag {
   from: { x: number; y: number }
 }
 
-/**
- * Визуализатор по макету. Слой «Wall image» — белая карточка (#FAFAFA) с отступом 40: в неё целиком
- * загружается фото стены. Слой «image for wall» — область внутри карточки: в ней лежит изображение для печати,
- * его размер задают ползунки, а положение выбирается перетаскиванием (или стрелками, когда слой в фокусе).
- */
-export function WallPreview({ width, height, wallUrl, printUrl }: WallPreviewProps) {
+export function WallPreview({ width, height, wall, print }: WallPreviewProps) {
   const areaRef = useRef<HTMLDivElement>(null)
   const drag = useRef<Drag | null>(null)
   const [dragging, setDragging] = useState(false)
   // Положение слоя: доля свободного места в области (0 — слева/сверху, 1 — справа/снизу)
   const [position, setPosition] = useState({ x: 0.5, y: 0.5 })
 
-  const scaleX = printScale(width, REFERENCE_WALL.width)
-  const scaleY = printScale(height, REFERENCE_WALL.height)
+  const wallRatio = wall?.aspectRatio ?? 792 / 640
+  const maxWidth = clamp(width / REFERENCE_WALL.width)
+  const maxHeight = clamp(height / REFERENCE_WALL.height)
+  // Рамка перетаскивания совпадает с изображением для печати.
+  const relativeRatio = print ? print.aspectRatio / wallRatio : maxWidth / maxHeight
+  const scaleX = Math.min(maxWidth, maxHeight * relativeRatio)
+  const scaleY = Math.min(maxHeight, maxWidth / relativeRatio)
   const movable = scaleX < 1 || scaleY < 1
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (!movable || event.button !== 0) return
+    if (!movable || drag.current || event.button !== 0) return
     event.currentTarget.setPointerCapture(event.pointerId)
     drag.current = { startX: event.clientX, startY: event.clientY, from: position }
     setDragging(true)
@@ -73,58 +73,63 @@ export function WallPreview({ width, height, wallUrl, printUrl }: WallPreviewPro
   }
 
   return (
-    // Wall image
-    <div className="relative flex flex-col overflow-hidden rounded-card bg-white p-10 max-md:aspect-[361/291] md:aspect-[792/640] md:p-page lg:aspect-auto">
-      {wallUrl && (
-        <img
-          src={wallUrl}
-          alt="Фото вашей стены"
-          className="absolute inset-0 size-full object-cover select-none"
-          draggable={false}
-        />
-      )}
-      {/* Image for wall */}
-      <div ref={areaRef} className={`relative min-h-0 w-full flex-1 ${wallUrl ? '' : 'bg-bg-1'}`}>
+    <div className="relative overflow-hidden rounded-card bg-white max-md:aspect-[361/291] md:aspect-[792/640] lg:aspect-auto">
+      <div className="absolute inset-0 grid place-items-center [container-type:size]">
         <div
-          role="group"
-          tabIndex={movable ? 0 : -1}
-          aria-label="Изображение для печати: перетащите или сдвиньте стрелками"
-          className={`absolute outline-offset-2 focus-visible:outline-2 focus-visible:outline-black ${
-            movable ? (dragging ? 'cursor-grabbing' : 'cursor-grab') : ''
-          } ${dragging ? '' : 'transition-[width,height,left,top] duration-150 ease-out'}`}
-          style={{
-            width: `${scaleX * 100}%`,
-            height: `${scaleY * 100}%`,
-            left: `${position.x * (1 - scaleX) * 100}%`,
-            top: `${position.y * (1 - scaleY) * 100}%`,
-            // На телефоне жест по слою двигает его; когда двигать нечего, страница скроллится как обычно
-            touchAction: movable ? 'none' : 'auto',
-          }}
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={endDrag}
-          onPointerCancel={endDrag}
-          onKeyDown={onKeyDown}
+          ref={areaRef}
+          className="relative bg-bg-1"
+          style={{ width: `min(100cqw, calc(100cqh * ${wallRatio}))`, aspectRatio: wallRatio }}
         >
-          {printUrl ? (
+          {wall && (
             <img
-              src={printUrl}
-              alt="Изображение для печати"
-              className="size-full object-contain select-none"
+              src={wall.url}
+              alt="Фото вашей стены"
+              className="absolute inset-0 size-full object-contain select-none"
               draggable={false}
             />
-          ) : (
-            <div className="flex size-full items-center justify-center border border-dashed border-line bg-bg-2/80 p-2 text-center text-sm text-body">
-              Изображение для печати
-            </div>
           )}
+          <div
+            role="group"
+            tabIndex={movable ? 0 : -1}
+            aria-label="Изображение для печати: перетащите или сдвиньте стрелками"
+            className={`absolute outline-offset-2 focus-visible:outline-2 focus-visible:outline-black ${
+              movable ? (dragging ? 'cursor-grabbing' : 'cursor-grab') : ''
+            } ${dragging ? '' : 'transition-[width,height,left,top] duration-150 ease-out'}`}
+            style={{
+              width: `${scaleX * 100}%`,
+              height: `${scaleY * 100}%`,
+              left: `${position.x * (1 - scaleX) * 100}%`,
+              top: `${position.y * (1 - scaleY) * 100}%`,
+              // На телефоне жест по слою двигает его; когда двигать нечего, страница скроллится как обычно
+              touchAction: movable ? 'none' : 'auto',
+            }}
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={endDrag}
+            onPointerCancel={endDrag}
+            onLostPointerCapture={endDrag}
+            onKeyDown={onKeyDown}
+          >
+            {print ? (
+              <img
+                src={print.url}
+                alt="Изображение для печати"
+                className="size-full object-contain select-none"
+                draggable={false}
+              />
+            ) : (
+              <div className="flex size-full items-center justify-center border border-dashed border-line bg-bg-2/80 p-2 text-center text-sm text-body">
+                Изображение для печати
+              </div>
+            )}
+          </div>
         </div>
-        {printUrl && movable && (
-          <p className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-black/70 px-3 py-1 text-xs whitespace-nowrap text-white">
-            Перетащите изображение, чтобы выбрать место
-          </p>
-        )}
       </div>
+      {print && movable && (
+        <p className="pointer-events-none absolute inset-x-2 bottom-2 mx-auto w-fit rounded-full bg-black/70 px-3 py-1 text-center text-xs text-white">
+          Перетащите изображение, чтобы выбрать место
+        </p>
+      )}
     </div>
   )
 }
