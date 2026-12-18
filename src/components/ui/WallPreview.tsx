@@ -5,52 +5,47 @@ import type { UploadedImage } from '../../hooks/useUploadedImage'
 // Шаг сдвига изображения стрелками, доля свободного места
 const KEY_STEP = 0.05
 
-// Область визуализатора условно показывает стену 10 × 3 м (независимо от диапазона ползунков):
-// изображение занимает ту же долю области, что выбранный размер — от стены. Больше стены — на всю область.
-const REFERENCE_WALL = { width: 10, height: 3 }
-
 const clamp = (value: number) => Math.min(1, Math.max(0, value))
 
 interface WallPreviewProps {
-  width: number
-  height: number
+  wallRatio?: number
+  printScale: { x: number; y: number } | null
   wall: UploadedImage | null
   print: UploadedImage | null
 }
 
 interface Drag {
+  pointerId: number
   startX: number
   startY: number
   from: { x: number; y: number }
 }
 
-export function WallPreview({ width, height, wall, print }: WallPreviewProps) {
+export function WallPreview({ wallRatio, printScale, wall, print }: WallPreviewProps) {
   const areaRef = useRef<HTMLDivElement>(null)
   const drag = useRef<Drag | null>(null)
   const [dragging, setDragging] = useState(false)
   // Положение слоя: доля свободного места в области (0 — слева/сверху, 1 — справа/снизу)
   const [position, setPosition] = useState({ x: 0.5, y: 0.5 })
 
-  const wallRatio = wall?.aspectRatio ?? 792 / 640
-  const maxWidth = clamp(width / REFERENCE_WALL.width)
-  const maxHeight = clamp(height / REFERENCE_WALL.height)
-  // Рамка перетаскивания совпадает с изображением для печати.
-  const relativeRatio = print ? print.aspectRatio / wallRatio : maxWidth / maxHeight
-  const scaleX = Math.min(maxWidth, maxHeight * relativeRatio)
-  const scaleY = Math.min(maxHeight, maxWidth / relativeRatio)
-  const movable = scaleX < 1 || scaleY < 1
+  // Фото остаётся целиком, а его края задают границы измеренной стены.
+  const aspectRatio = wall?.aspectRatio ?? wallRatio
+  const scaleX = printScale?.x ?? 0
+  const scaleY = printScale?.y ?? 0
+  const showPrint = Boolean(print && printScale)
+  const movable = showPrint && (scaleX < 1 || scaleY < 1)
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (!movable || drag.current || event.button !== 0) return
     event.currentTarget.setPointerCapture(event.pointerId)
-    drag.current = { startX: event.clientX, startY: event.clientY, from: position }
+    drag.current = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, from: position }
     setDragging(true)
   }
 
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     const start = drag.current
     const area = areaRef.current
-    if (!start || !area) return
+    if (!start || start.pointerId !== event.pointerId || !area) return
     const rect = area.getBoundingClientRect()
     const freeX = rect.width * (1 - scaleX)
     const freeY = rect.height * (1 - scaleY)
@@ -60,7 +55,8 @@ export function WallPreview({ width, height, wall, print }: WallPreviewProps) {
     })
   }
 
-  const endDrag = () => {
+  const endDrag = (event: PointerEvent<HTMLDivElement>) => {
+    if (drag.current?.pointerId !== event.pointerId) return
     drag.current = null
     setDragging(false)
   }
@@ -74,11 +70,14 @@ export function WallPreview({ width, height, wall, print }: WallPreviewProps) {
 
   return (
     <div className="relative overflow-hidden rounded-card bg-white max-md:aspect-[361/291] md:aspect-[792/640] lg:aspect-auto">
-      <div className="absolute inset-0 grid place-items-center [container-type:size]">
+      <div className="absolute inset-3 grid place-items-center overflow-hidden rounded-2xl bg-bg-1 [container-type:size] md:inset-4">
         <div
           ref={areaRef}
           className="relative bg-bg-1"
-          style={{ width: `min(100cqw, calc(100cqh * ${wallRatio}))`, aspectRatio: wallRatio }}
+          style={aspectRatio ? {
+            width: `min(100cqw, calc(100cqh * ${aspectRatio}))`,
+            aspectRatio,
+          } : undefined}
         >
           {wall && (
             <img
@@ -88,45 +87,41 @@ export function WallPreview({ width, height, wall, print }: WallPreviewProps) {
               draggable={false}
             />
           )}
-          <div
-            role="group"
-            tabIndex={movable ? 0 : -1}
-            aria-label="Изображение для печати: перетащите или сдвиньте стрелками"
-            className={`absolute outline-offset-2 focus-visible:outline-2 focus-visible:outline-black ${
-              movable ? (dragging ? 'cursor-grabbing' : 'cursor-grab') : ''
-            } ${dragging ? '' : 'transition-[width,height,left,top] duration-150 ease-out'}`}
-            style={{
-              width: `${scaleX * 100}%`,
-              height: `${scaleY * 100}%`,
-              left: `${position.x * (1 - scaleX) * 100}%`,
-              top: `${position.y * (1 - scaleY) * 100}%`,
-              // На телефоне жест по слою двигает его; когда двигать нечего, страница скроллится как обычно
-              touchAction: movable ? 'none' : 'auto',
-            }}
-            onPointerDown={onPointerDown}
-            onPointerMove={onPointerMove}
-            onPointerUp={endDrag}
-            onPointerCancel={endDrag}
-            onLostPointerCapture={endDrag}
-            onKeyDown={onKeyDown}
-          >
-            {print ? (
+          {print && printScale && (
+            <div
+              role="group"
+              tabIndex={movable ? 0 : -1}
+              aria-label="Изображение для печати: перетащите или сдвиньте стрелками"
+              className={`absolute outline-offset-2 focus-visible:outline-2 focus-visible:outline-black ${
+                movable ? (dragging ? 'cursor-grabbing' : 'cursor-grab') : ''
+              } ${dragging ? '' : 'transition-[width,height,left,top] duration-150 ease-out'}`}
+              style={{
+                width: `${scaleX * 100}%`,
+                height: `${scaleY * 100}%`,
+                left: `${position.x * (1 - scaleX) * 100}%`,
+                top: `${position.y * (1 - scaleY) * 100}%`,
+                // На телефоне жест по слою двигает его; когда двигать нечего, страница скроллится как обычно
+                touchAction: movable ? 'none' : 'auto',
+              }}
+              onPointerDown={onPointerDown}
+              onPointerMove={onPointerMove}
+              onPointerUp={endDrag}
+              onPointerCancel={endDrag}
+              onLostPointerCapture={endDrag}
+              onKeyDown={onKeyDown}
+            >
               <img
                 src={print.url}
                 alt="Изображение для печати"
                 className="size-full object-contain select-none"
                 draggable={false}
               />
-            ) : (
-              <div className="flex size-full items-center justify-center border border-dashed border-line bg-bg-2/80 p-2 text-center text-sm text-body">
-                Изображение для печати
-              </div>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       </div>
-      {print && movable && (
-        <p className="pointer-events-none absolute inset-x-2 bottom-2 mx-auto w-fit rounded-full bg-black/70 px-3 py-1 text-center text-xs text-white">
+      {movable && (
+        <p className="pointer-events-none absolute inset-x-4 bottom-4 mx-auto w-fit rounded-full bg-black/70 px-3 py-1 text-center text-xs text-white md:bottom-5">
           Перетащите изображение, чтобы выбрать место
         </p>
       )}

@@ -5,40 +5,86 @@ import {
   calcQuote,
   formatArea,
   formatHours,
-  formatMeters,
   formatPrice,
   formatPriceRange,
   formatTierPrice,
-  HEIGHT_RANGE,
   MIN_ORDER,
   PRICE_TIERS,
-  WIDTH_RANGE,
 } from '../../lib/pricing'
 import { Button } from '../ui/Button'
 import { buttonClass } from '../ui/buttonClass'
-import { RangeSlider } from '../ui/RangeSlider'
 import { Toast } from '../ui/Toast'
 import { UploadIcon } from '../ui/UploadIcon'
 import { WallPreview } from '../ui/WallPreview'
 
+function parseMeters(value: string) {
+  const decimal = value.trim().replace(',', '.')
+  if (!/^\d*\.?\d+$/.test(decimal)) return 0
+  const meters = Number(decimal)
+  return Number.isFinite(meters) ? meters : 0
+}
+
+interface DimensionFieldsProps {
+  label: string
+  value: { width: string; height: string }
+  onChange: (value: { width: string; height: string }) => void
+}
+
+function DimensionFields({ label, value, onChange }: DimensionFieldsProps) {
+  return (
+    <fieldset className="min-w-0">
+      <legend className="mb-2 text-sm font-bold text-black">{label}</legend>
+      <div className="grid grid-cols-2 gap-3">
+        {(['height', 'width'] as const).map((dimension) => {
+          const caption = dimension === 'height' ? 'Высота' : 'Ширина'
+          return (
+            <label key={dimension} className="flex min-w-0 items-center rounded-full border border-line px-3 focus-within:border-black">
+              <span className="sr-only">{label}, {caption.toLowerCase()} в метрах</span>
+              {value[dimension] && <span aria-hidden className="mr-1 text-xs text-body">{caption}</span>}
+              <input
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                value={value[dimension]}
+                placeholder={`${caption}: 0,00 м`}
+                onChange={(event) => onChange({ ...value, [dimension]: event.target.value })}
+                className="min-w-0 flex-1 bg-transparent py-2.5 font-sans text-sm text-black caret-black outline-none placeholder:text-body focus:text-black"
+              />
+              {value[dimension] && <span aria-hidden className="ml-1 text-sm text-body">м</span>}
+            </label>
+          )
+        })}
+      </div>
+    </fieldset>
+  )
+}
+
 export function Calculator() {
-  const [width, setWidth] = useState(2.5)
-  const [height, setHeight] = useState(2.7)
+  const [wallSize, setWallSize] = useState({ width: '', height: '' })
+  const [printSize, setPrintSize] = useState({ width: '', height: '' })
   const [error, setError] = useState<string | null>(null)
   const closeError = useCallback(() => setError(null), [])
   const wall = useUploadedImage(setError)
   const print = useUploadedImage(setError)
 
-  const quote = calcQuote(width, height)
-  const { total, price } = quote
-  const isRange = !total || total.from !== total.to
-  const headline = total ? formatPriceRange(total.from, total.to) : 'Индивидуальный расчет'
+  const wallWidth = parseMeters(wallSize.width)
+  const wallHeight = parseMeters(wallSize.height)
+  const printWidth = parseMeters(printSize.width)
+  const printHeight = parseMeters(printSize.height)
+  const hasWallSize = wallWidth > 0 && wallHeight > 0
+  const printTooLarge = (wallWidth > 0 && printWidth > wallWidth) || (wallHeight > 0 && printHeight > wallHeight)
+  const hasPrintSize = printWidth > 0 && printHeight > 0 && Number.isFinite(printWidth * printHeight * 100)
+  const quote = hasPrintSize && !printTooLarge ? calcQuote(printWidth, printHeight) : null
+  const total = quote?.total
+  const price = quote?.price
+  const isRange = total && total.from !== total.to
+  const headline = total ? formatPriceRange(total.from, total.to) : 'Индивидуальный расчёт'
   const details =
-    price.kind === 'fixed'
+    price?.kind === 'fixed'
       ? 'Минимальный выезд'
-      : price.kind === 'perM2'
+      : quote && price?.kind === 'perM2'
         ? `${formatArea(quote.area)} x ${formatTierPrice(price)}`
-        : formatArea(quote.area)
+        : quote && formatArea(quote.area)
 
   return (
     <section id="prices" className="flex min-h-svh w-full items-center bg-bg-1 py-22 md:py-section">
@@ -46,38 +92,28 @@ export function Calculator() {
         <div className="flex flex-col justify-between gap-gap-lg lg:flex-row lg:items-end">
           <h2 className="max-w-[7.3em] text-hero leading-none font-extrabold text-black">Примерьте на своей стене</h2>
           <p className="max-w-101.25 text-base text-body">
-            Загрузите фото стены и изображение для печати, затем перетащите изображение на нужное место.
-            Задайте размеры для расчёта цены и времени печати.
+            Загрузите фото стены и рисунок, укажите размеры стены и печати. Перетащите рисунок на нужное место.
           </p>
         </div>
 
         <div className="grid grid-cols-1 gap-gap lg:grid-cols-[minmax(0,1fr)_calc(var(--spacing)*96)]">
-          <WallPreview width={width} height={height} wall={wall.image} print={print.image} />
+          <WallPreview
+            wallRatio={hasWallSize ? wallWidth / wallHeight : undefined}
+            printScale={hasWallSize && hasPrintSize && !printTooLarge
+              ? { x: printWidth / wallWidth, y: printHeight / wallHeight }
+              : null}
+            wall={wall.image}
+            print={print.image}
+          />
 
           {/* Калькулятор */}
           <div className="flex flex-col gap-6 rounded-card bg-white px-4 py-6 md:p-6">
-            <div className="flex flex-col gap-3">
-              <RangeSlider
-                label="Ширина"
-                valueText={formatMeters(width)}
-                {...WIDTH_RANGE}
-                value={width}
-                onChange={setWidth}
-              />
-              <RangeSlider
-                label="Высота (до 4,8 м / за проход)"
-                valueText={formatMeters(height)}
-                {...HEIGHT_RANGE}
-                value={height}
-                onChange={setHeight}
-              />
-            </div>
             <div className="flex flex-col gap-4">
               <p className="text-sm font-bold text-black">Загрузите фото стены и изображение</p>
               <div className="grid grid-cols-2 gap-1">
                 {[
                   { label: 'Фото стены', image: wall },
-                  { label: 'Фото для печати', image: print },
+                  { label: 'Изображение', image: print },
                 ].map(({ label, image }) => (
                   <div key={label} className="contents">
                     <input
@@ -105,14 +141,27 @@ export function Calculator() {
                 PNG, WebP, JPEG, JPG. Прозрачность PNG и WebP сохраняется.
               </p>
             </div>
+            <DimensionFields label="Размер стены" value={wallSize} onChange={setWallSize} />
+            <DimensionFields label="Размер изображения" value={printSize} onChange={setPrintSize} />
+            {print.image && hasPrintSize && !hasWallSize && !printTooLarge && (
+              <p className="text-sm text-body">Укажите размеры стены, чтобы увидеть примерку.</p>
+            )}
             <div className="flex flex-col gap-1 rounded-card bg-black px-4 pt-3 pb-4.25 text-white" aria-live="polite">
               <p className="text-sm leading-6 font-medium">Ориентировочно</p>
-              <p className={`${isRange ? 'text-2xl' : 'text-3xl'} leading-tight font-bold`}>{headline}</p>
-              <p className="flex flex-wrap items-center gap-x-3 text-xs leading-3.5">
-                <span>{details}</span>
-                <span aria-hidden>•</span>
-                <span>Печать: {formatHours(quote.hoursMin, quote.hoursMax)}</span>
-              </p>
+              {quote ? (
+                <>
+                  <p className={`${isRange ? 'text-2xl' : 'text-3xl'} leading-tight font-bold`}>{headline}</p>
+                  <p className="flex flex-wrap items-center gap-x-3 text-xs leading-3.5">
+                    <span>{details}</span>
+                    <span aria-hidden>•</span>
+                    <span>Печать: {formatHours(quote.hoursMin, quote.hoursMax)}</span>
+                  </p>
+                </>
+              ) : (
+                <p className="text-sm">
+                  {printTooLarge ? 'Изображение больше стены. Уменьшите размер печати.' : 'Укажите ширину и высоту изображения.'}
+                </p>
+              )}
             </div>
             <ul className="flex flex-col gap-3 text-xs leading-4 text-black">
               {PRICE_TIERS.map((tier) => (
